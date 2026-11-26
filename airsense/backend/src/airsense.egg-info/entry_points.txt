@@ -1,0 +1,2 @@
+[console_scripts]
+airsense-ingest = airsense.ingest.backfill:main

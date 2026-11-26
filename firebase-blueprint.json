@@ -1,0 +1,118 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private household account anchor owned exclusively by an authenticated Firebase user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Household or account display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "defaultLocality": {
+          "type": "string",
+          "description": "Default Hyderabad locality for the household.",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account document was last updated."
+        }
+      },
+      "required": ["ownerId", "displayName", "defaultLocality", "createdAt", "updatedAt"]
+    },
+    "HouseholdMember": {
+      "title": "HouseholdMember",
+      "description": "Individual household member profile with tailored CPCB health sensitivity, locality, activity, and AQI alert threshold.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the parent household owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the household member.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "roleLabel": {
+          "type": "string",
+          "description": "Short descriptive role such as Runner, Child with Asthma, or Elderly Parent.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "healthProfile": {
+          "type": "string",
+          "description": "CPCB/WHO health profile identifier.",
+          "enum": ["general", "runner", "asthma", "child", "elderly", "pregnant"]
+        },
+        "locality": {
+          "type": "string",
+          "description": "Primary Hyderabad monitoring zone for this member.",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "activity": {
+          "type": "string",
+          "description": "Primary outdoor activity for cleanest-window briefing.",
+          "enum": ["run", "walk", "kids", "commute"]
+        },
+        "alertThreshold": {
+          "type": "number",
+          "description": "Personal CPCB AQI alert threshold between 50 and 350."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the member profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the member profile was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "roleLabel",
+        "healthProfile",
+        "locality",
+        "activity",
+        "alertThreshold",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private owner-only household anchor document."
+    },
+    "/users/{userId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/HouseholdMember" },
+      "description": "Subcollection of multi-member household air-quality profiles owned by userId."
+    }
+  }
+}

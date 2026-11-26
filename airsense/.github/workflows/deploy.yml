@@ -1,0 +1,65 @@
+name: Deploy AirSense to Cloud Run & Firebase Hosting
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy-backend:
+    runs-on: ubuntu-latest
+    env:
+      REGION: asia-south1
+      SERVICE: airsense-api
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push container image
+        run: |
+          gcloud builds submit ./airsense/backend \
+            --tag "${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/airsense/${{ env.SERVICE }}:${{ github.sha }}"
+
+      - name: Deploy to Cloud Run (asia-south1, scale-to-zero, Secret Manager)
+        run: |
+          gcloud run deploy "${{ env.SERVICE }}" \
+            --image "${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/airsense/${{ env.SERVICE }}:${{ github.sha }}" \
+            --region "${{ env.REGION }}" \
+            --platform managed \
+            --allow-unauthenticated \
+            --min-instances 0 \
+            --max-instances 5 \
+            --memory 1Gi \
+            --set-secrets "DATABASE_URL=airsense-database-url:latest,OPENAQ_API_KEY=airsense-openaq-key:latest,GEMINI_API_KEY=airsense-gemini-key:latest,TELEGRAM_BOT_TOKEN=airsense-telegram-token:latest" \
+            --set-env-vars "CORS_ORIGINS=${{ secrets.CORS_ORIGINS }},MODEL_VERSION=v0.1.0,LOG_LEVEL=INFO"
+
+  deploy-frontend:
+    runs-on: ubuntu-latest
+    needs: deploy-backend
+    defaults:
+      run:
+        working-directory: airsense/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install && npm run build
+      - uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          channelId: live
+          projectId: ${{ secrets.FIREBASE_PROJECT_ID }}
