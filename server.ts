@@ -4,8 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import {Readable} from 'node:stream';
 import express, {type NextFunction, type Request, type Response} from 'express';
-import {createServer as createViteServer} from 'vite';
-import {createLiveApiRouter} from './src/server/liveApi';
+import {createLiveApiRouter} from './src/server/liveApi.ts';
 
 function resolveServerPort(): number {
   const portFlagIdx = process.argv.indexOf('--port');
@@ -166,12 +165,35 @@ async function startServer(): Promise<void> {
   app.use('/api', proxyToFastApi, liveApiRouter);
 
   if (process.env.NODE_ENV !== 'production') {
+    const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
         hmr: false,
+        ws: false,
+        watch: process.env.DISABLE_HMR === 'true' ? null : undefined,
       },
       appType: 'spa',
+    });
+    // Vite 8's @vite/client still calls transport.connect() even with hmr: false & ws: false,
+    // which triggers unhandled WebSocket rejections in environments where HMR WS is disabled.
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result) {
+          next();
+          return;
+        }
+        const patched = result.code.replace(
+          /transport\.connect\s*\(\s*createHMRHandler\s*\(\s*handleMessage\s*\)\s*\)\s*;?/,
+          '/* HMR WebSocket disabled */',
+        );
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.status(200).send(patched);
+      } catch (err) {
+        next(err);
+      }
     });
     app.use(vite.middlewares);
   } else {

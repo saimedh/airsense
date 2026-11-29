@@ -25,6 +25,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '@/firebase-applet-config.json';
 import type {ActivityId, HealthProfileId} from '../styles/tokens';
+import {displayLocalityName} from './aqi';
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -151,7 +152,7 @@ export async function ensureUserAccount(user: User, defaultLocality: string): Pr
         80,
         'AirSense Member',
       );
-      const safeLocality = sanitizeString(defaultLocality, 64, 'Gachibowli');
+      const safeLocality = sanitizeString(displayLocalityName(defaultLocality), 64, 'Gachibowli');
       await setDoc(ref, {
         ownerId: user.uid,
         displayName,
@@ -219,7 +220,7 @@ export async function createHouseholdMember(
   const path = `users/${user.uid}/members/${memberId}`;
   const ref = doc(db, 'users', user.uid, 'members', memberId);
 
-  const safeLocality = sanitizeString(input.locality, 64, 'Gachibowli');
+  const safeLocality = sanitizeString(displayLocalityName(input.locality), 64, 'Gachibowli');
   const payload = {
     ownerId: user.uid,
     name: sanitizeString(input.name, 60, 'Household Member'),
@@ -249,7 +250,7 @@ export async function updateHouseholdMember(
   const path = `users/${user.uid}/members/${memberId}`;
   const ref = doc(db, 'users', user.uid, 'members', memberId);
 
-  const safeLocality = sanitizeString(input.locality, 64, 'Gachibowli');
+  const safeLocality = sanitizeString(displayLocalityName(input.locality), 64, 'Gachibowli');
   try {
     await updateDoc(ref, {
       name: sanitizeString(input.name, 60, 'Household Member'),
