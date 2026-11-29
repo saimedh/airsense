@@ -5,6 +5,7 @@ import {ErrorBoundary} from './components/ErrorBoundary';
 import {Layout, type NavTab} from './components/Layout';
 import {OnboardingModal} from './components/OnboardingModal';
 import {useTheme} from './hooks/useTheme';
+import {AiStudioPage} from './pages/AiStudioPage';
 import {AlertsPage} from './pages/AlertsPage';
 import {ChatPage} from './pages/ChatPage';
 import {DashboardPage} from './pages/DashboardPage';
@@ -138,6 +139,13 @@ function AirSenseShell() {
                       updateLocality(loc);
                       setActiveTab('dashboard');
                     }}
+                  />
+                )}
+                {activeTab === 'ai' && (
+                  <AiStudioPage
+                    locality={locality}
+                    profile={profile}
+                    onChangeProfile={updateProfile}
                   />
                 )}
                 {activeTab === 'chat' && (

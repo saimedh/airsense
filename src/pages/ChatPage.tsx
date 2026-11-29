@@ -1,8 +1,30 @@
-import {AlertTriangle, Send, Wrench} from 'lucide-react';
+import {AlertTriangle, Loader2, Mic, Send, Square, Wrench} from 'lucide-react';
 import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis} from 'recharts';
-import {streamChatSse, type ChatToolTrace} from '../api/client';
+import {apiClient, streamChatSse, type ChatToolTrace} from '../api/client';
 import {displayLocalityName, formatIstHour} from '../lib/aqi';
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Failed to read recorded audio.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function pickSupportedAudioMime(): string {
+  if (typeof MediaRecorder === 'undefined') return 'audio/webm';
+  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) return mime;
+  }
+  return 'audio/webm';
+}
 
 interface ChatMessage {
   id: string;
@@ -32,8 +54,35 @@ export function ChatPage({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const sentInitialRef = useRef<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+
+  useEffect(() => {
+    if (!isRecording) {
+      setRecordingSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setRecordingSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
+
+  useEffect(() => {
+    return () => {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
 
   const cleanLoc = displayLocalityName(locality);
   const suggestions = useMemo(
@@ -140,6 +189,89 @@ export function ChatPage({
     void sendMessage(input);
   };
 
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    setIsRecording(false);
+  };
+
+  const handleToggleVoice = async () => {
+    setVoiceError(null);
+    if (isRecording) {
+      stopRecording();
+      return;
+    }
+    if (isStreaming || isTranscribing) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setVoiceError('Microphone recording is not supported in this browser.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+      const mimeType = pickSupportedAudioMime();
+      const recorder = new MediaRecorder(stream, mimeType ? {mimeType} : undefined);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        setIsRecording(false);
+
+        const baseMime = (recorder.mimeType || mimeType || 'audio/webm').split(';')[0];
+        const blob = new Blob(audioChunksRef.current, {type: baseMime});
+        audioChunksRef.current = [];
+
+        if (blob.size < 256) {
+          setVoiceError('Recording was too short. Hold and speak your air quality question.');
+          return;
+        }
+
+        setIsTranscribing(true);
+        try {
+          const audioBase64 = await blobToBase64(blob);
+          const result = await apiClient.transcribeAudio({
+            audioBase64,
+            mimeType: baseMime,
+          });
+          const transcript = result.transcript.trim();
+          if (!transcript) {
+            setVoiceError('Could not detect speech in the recording. Please try again.');
+            return;
+          }
+          setInput(transcript);
+          void sendMessage(transcript);
+        } catch (err) {
+          setVoiceError(
+            err instanceof Error ? err.message : 'Unable to transcribe audio right now.',
+          );
+        } finally {
+          setIsTranscribing(false);
+        }
+      };
+
+      recorder.start();
+      setIsRecording(true);
+    } catch (err) {
+      const msg =
+        err instanceof DOMException && err.name === 'NotAllowedError'
+          ? 'Microphone access was blocked. Allow microphone permission in your browser to ask by voice.'
+          : 'Could not access microphone.';
+      setVoiceError(msg);
+      setIsRecording(false);
+    }
+  };
+
   return (
     <div className="rounded-sm border border-stone-200 dark:border-neutral-800 bg-white dark:bg-[#141413] flex flex-col h-[calc(100vh-11rem)] min-h-[520px]">
       <div className="px-5 py-4 border-b border-stone-200 dark:border-neutral-800 flex items-center justify-between gap-4">
@@ -148,7 +280,7 @@ export function ChatPage({
             AirSense Assistant
           </h1>
           <p className="text-xs text-stone-500 dark:text-stone-400">
-            Every AQI figure, forecast window, and health recommendation is retrieved from live tools
+            Powered by Gemini function calling &amp; voice transcription — every AQI figure and window is grounded in live tools
           </p>
         </div>
         {isStreaming && (
@@ -162,15 +294,20 @@ export function ChatPage({
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-5 space-y-5">
+      <div
+        role="log"
+        aria-live="polite"
+        aria-label="AirSense conversation"
+        className="flex-1 overflow-y-auto p-5 space-y-5"
+      >
         {messages.length === 0 && (
           <div className="max-w-xl mx-auto py-10 space-y-4 text-center">
             <h2 className="font-display text-2xl font-medium tracking-tight text-stone-950 dark:text-stone-100">
-              Ask about air quality anywhere in Hyderabad
+              Ask about air quality anywhere
             </h2>
             <p className="text-sm text-stone-600 dark:text-stone-400">
-              Query current CPCB AQI, 48-hour PM2.5 forecasts, locality comparisons, or safe outdoor
-              exercise timing.
+              Type or tap the microphone to ask about current CPCB AQI, 48-hour PM2.5 forecasts,
+              locality comparisons, or safe outdoor exercise timing.
             </p>
             <div className="flex flex-wrap justify-center gap-2 pt-2">
               {suggestions.map((prompt) => (
@@ -266,22 +403,75 @@ export function ChatPage({
         ))}
       </div>
 
+      {voiceError && (
+        <div
+          role="alert"
+          className="px-4 py-2 border-t border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2"
+        >
+          <span>{voiceError}</span>
+          <button
+            type="button"
+            onClick={() => setVoiceError(null)}
+            className="underline font-medium shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <form
         onSubmit={handleSubmit}
         className="p-4 border-t border-stone-200 dark:border-neutral-800 flex items-center gap-2"
       >
+        <button
+          type="button"
+          onClick={() => void handleToggleVoice()}
+          disabled={isStreaming || isTranscribing}
+          aria-label={isRecording ? 'Stop voice recording' : 'Ask by voice'}
+          title={isRecording ? 'Stop and transcribe voice question' : 'Ask AirSense by voice'}
+          className={`inline-flex items-center gap-1.5 px-3 py-2.5 rounded-sm border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+            isRecording
+              ? 'border-rose-600 bg-rose-600 text-white hover:bg-rose-700'
+              : 'border-stone-300 dark:border-neutral-700 bg-[#FAF9F6] dark:bg-[#0C0C0B] text-stone-700 dark:text-stone-200 hover:border-[#1E3A8A] dark:hover:border-blue-500'
+          }`}
+        >
+          {isTranscribing ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <span className="hidden sm:inline">Transcribing…</span>
+            </>
+          ) : isRecording ? (
+            <>
+              <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+              <span className="font-mono tabular-nums">
+                {String(Math.floor(recordingSeconds / 60)).padStart(2, '0')}:
+                {String(recordingSeconds % 60).padStart(2, '0')}
+              </span>
+            </>
+          ) : (
+            <>
+              <Mic className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Voice</span>
+            </>
+          )}
+        </button>
+
         <input
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={`Ask e.g. "Is it safe to run in ${cleanLoc} tomorrow 6am?"`}
+          placeholder={
+            isRecording
+              ? 'Listening… click stop to transcribe and send'
+              : `Ask e.g. "Is it safe to run in ${cleanLoc} tomorrow 6am?"`
+          }
           aria-label="Ask AirSense assistant"
-          disabled={isStreaming}
+          disabled={isStreaming || isRecording || isTranscribing}
           className="flex-1 rounded-sm border border-stone-300 dark:border-neutral-700 bg-[#FAF9F6] dark:bg-[#0C0C0B] px-3.5 py-2.5 text-sm text-stone-950 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A] dark:focus:ring-blue-500"
         />
         <button
           type="submit"
-          disabled={isStreaming || !input.trim()}
+          disabled={isStreaming || isRecording || isTranscribing || !input.trim()}
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-sm bg-[#1E3A8A] hover:bg-blue-950 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
         >
           <Send className="h-4 w-4" aria-hidden="true" />

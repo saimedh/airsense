@@ -1,212 +1,35 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {GoogleGenAI, Type, type FunctionDeclaration} from '@google/genai';
+import {Type, type FunctionDeclaration} from '@google/genai';
 import express, {type Request, type Response} from 'express';
+import {
+  CPCB_BREAKPOINTS,
+  type CpcbCategory,
+  formatIstDateKey,
+  formatIstDayLabel,
+  formatIstShort,
+  haversineKm,
+  isIstWeekend,
+  istHourOf,
+  parseCoordinateQuery,
+  pm25ToCpcbAqi,
+} from './airQualityMath.ts';
+import {createGeminiClient, createGeminiFeaturesRouter} from './geminiFeatures.ts';
+import {
+  createRateLimiter,
+  safeResolveContainedPath,
+  sanitizeTextInput,
+} from './security.ts';
+import {
+  ALL_PRESET_STATIONS,
+  GLOBAL_CITY_STATIONS,
+  INDIA_METRO_STATIONS,
+  STATIONS,
+  type StationMeta,
+  resolveLocality,
+} from './stationCatalog.ts';
 
-export type CpcbCategory =
-  | 'Good'
-  | 'Satisfactory'
-  | 'Moderate'
-  | 'Poor'
-  | 'Very Poor'
-  | 'Severe';
-
-interface StationMeta {
-  id: string;
-  slug: string;
-  name: string;
-  lat: number;
-  lon: number;
-  aliases: string[];
-}
-
-const STATIONS: StationMeta[] = [
-  {
-    id: 'openmeteo:gachibowli',
-    slug: 'gachibowli',
-    name: 'Gachibowli',
-    lat: 17.4401,
-    lon: 78.3489,
-    aliases: ['gachibowli', 'financial district', 'nanakramguda', 'kokapet', 'tellapur', 'narsingi', 'iiit'],
-  },
-  {
-    id: 'openmeteo:hitec_city',
-    slug: 'hitec_city',
-    name: 'HITEC City',
-    lat: 17.4435,
-    lon: 78.3772,
-    aliases: ['hitec city', 'hitech city', 'hi-tech city', 'madhapur', 'kondapur', 'mindspace', 'raidurg', 'durgam cheruvu', 'cyber towers'],
-  },
-  {
-    id: 'openmeteo:jubilee_hills',
-    slug: 'jubilee_hills',
-    name: 'Jubilee Hills',
-    lat: 17.4326,
-    lon: 78.4071,
-    aliases: ['jubilee hills', 'film nagar', 'yousufguda', 'kbr park', 'manikonda', 'shaikpet'],
-  },
-  {
-    id: 'openmeteo:secunderabad',
-    slug: 'secunderabad',
-    name: 'Secunderabad',
-    lat: 17.4399,
-    lon: 78.4983,
-    aliases: ['secunderabad', 'begumpet', 'marredpally', 'alwal', 'trimulgherry', 'tarnaka', 'paradise', 'sainikpuri'],
-  },
-  {
-    id: 'openmeteo:banjara_hills',
-    slug: 'banjara_hills',
-    name: 'Banjara Hills',
-    lat: 17.4156,
-    lon: 78.4347,
-    aliases: ['banjara hills', 'somajiguda', 'panjagutta', 'ameerpet', 'khairatabad', 'mehdipatnam', 'masab tank', 'hussain sagar', 'tank bund'],
-  },
-  {
-    id: 'openmeteo:kukatpally',
-    slug: 'kukatpally',
-    name: 'Kukatpally',
-    lat: 17.4948,
-    lon: 78.3996,
-    aliases: ['kukatpally', 'kphb', 'miyapur', 'bachupally', 'nizampet', 'moosapet', 'sanathnagar', 'balanagar', 'chandanagar', 'lingampally', 'pashamylaram'],
-  },
-  {
-    id: 'openmeteo:uppal',
-    slug: 'uppal',
-    name: 'Uppal',
-    lat: 17.4058,
-    lon: 78.5591,
-    aliases: ['uppal', 'habsiguda', 'nacharam', 'lb nagar', 'dilsukhnagar', 'nagole', 'boduppal', 'ghatkesar', 'ecill', 'ecil'],
-  },
-  {
-    id: 'openmeteo:charminar',
-    slug: 'charminar',
-    name: 'Charminar',
-    lat: 17.3616,
-    lon: 78.4747,
-    aliases: ['charminar', 'old city', 'zoo park', 'bahadurpura', 'abids', 'koti', 'nampally', 'malakpet', 'attapur', 'rajendranagar', 'shamshabad'],
-  },
-];
-
-const INDIA_METRO_STATIONS: StationMeta[] = [
-  {id: 'india:hyderabad', slug: 'hyderabad', name: 'Hyderabad', lat: 17.385, lon: 78.4867, aliases: ['hyderabad']},
-  {id: 'india:new_delhi', slug: 'new_delhi', name: 'New Delhi', lat: 28.6139, lon: 77.209, aliases: ['delhi', 'new delhi', 'ncr']},
-  {id: 'india:mumbai', slug: 'mumbai', name: 'Mumbai', lat: 19.076, lon: 72.8777, aliases: ['mumbai', 'bombay']},
-  {id: 'india:bengaluru', slug: 'bengaluru', name: 'Bengaluru', lat: 12.9716, lon: 77.5946, aliases: ['bengaluru', 'bangalore']},
-  {id: 'india:chennai', slug: 'chennai', name: 'Chennai', lat: 13.0827, lon: 80.2707, aliases: ['chennai', 'madras']},
-  {id: 'india:kolkata', slug: 'kolkata', name: 'Kolkata', lat: 22.5726, lon: 88.3639, aliases: ['kolkata', 'calcutta']},
-  {id: 'india:pune', slug: 'pune', name: 'Pune', lat: 18.5204, lon: 73.8567, aliases: ['pune']},
-  {id: 'india:ahmedabad', slug: 'ahmedabad', name: 'Ahmedabad', lat: 23.0225, lon: 72.5714, aliases: ['ahmedabad']},
-  {id: 'india:visakhapatnam', slug: 'visakhapatnam', name: 'Visakhapatnam', lat: 17.6868, lon: 83.2185, aliases: ['visakhapatnam', 'vizag']},
-  {id: 'india:jaipur', slug: 'jaipur', name: 'Jaipur', lat: 26.9124, lon: 75.7873, aliases: ['jaipur']},
-];
-
-const GLOBAL_CITY_STATIONS: StationMeta[] = [
-  {id: 'global:london', slug: 'london', name: 'London', lat: 51.5072, lon: -0.1276, aliases: ['london']},
-  {id: 'global:new_york', slug: 'new_york', name: 'New York', lat: 40.7128, lon: -74.006, aliases: ['new york', 'nyc']},
-  {id: 'global:tokyo', slug: 'tokyo', name: 'Tokyo', lat: 35.6762, lon: 139.6503, aliases: ['tokyo']},
-  {id: 'global:singapore', slug: 'singapore', name: 'Singapore', lat: 1.3521, lon: 103.8198, aliases: ['singapore']},
-  {id: 'global:paris', slug: 'paris', name: 'Paris', lat: 48.8566, lon: 2.3522, aliases: ['paris']},
-  {id: 'global:dubai', slug: 'dubai', name: 'Dubai', lat: 25.2048, lon: 55.2708, aliases: ['dubai']},
-  {id: 'global:sydney', slug: 'sydney', name: 'Sydney', lat: -33.8688, lon: 151.2093, aliases: ['sydney']},
-  {id: 'global:los_angeles', slug: 'los_angeles', name: 'Los Angeles', lat: 34.0522, lon: -118.2437, aliases: ['los angeles', 'la']},
-];
-
-const ALL_PRESET_STATIONS: StationMeta[] = [
-  ...STATIONS,
-  ...INDIA_METRO_STATIONS.filter((s) => s.slug !== 'hyderabad'),
-  ...GLOBAL_CITY_STATIONS,
-];
-
-const CPCB_BREAKPOINTS: ReadonlyArray<[number, number, number, number, CpcbCategory, string]> = [
-  [0, 30, 0, 50, 'Good', '#009865'],
-  [30, 60, 51, 100, 'Satisfactory', '#98CB4F'],
-  [60, 90, 101, 200, 'Moderate', '#FFDE33'],
-  [90, 120, 201, 300, 'Poor', '#FF9933'],
-  [120, 250, 301, 400, 'Very Poor', '#CC0033'],
-  [250, 500, 401, 500, 'Severe', '#7E0023'],
-];
-
-export function pm25ToCpcbAqi(pm25Raw: number): {aqi: number; category: CpcbCategory; color: string} {
-  const pm25 = Math.max(0, Number.isFinite(pm25Raw) ? pm25Raw : 0);
-  if (pm25 > 500) {
-    return {aqi: 500, category: 'Severe', color: '#7E0023'};
-  }
-  for (const [cLo, cHi, iLo, iHi, category, color] of CPCB_BREAKPOINTS) {
-    if (pm25 <= cHi) {
-      const span = Math.max(cHi - cLo, 1e-6);
-      const aqi = Math.round(((iHi - iLo) / span) * (pm25 - cLo) + iLo);
-      return {aqi: Math.max(0, Math.min(500, aqi)), category, color};
-    }
-  }
-  return {aqi: 500, category: 'Severe', color: '#7E0023'};
-}
-
-function levenshtein(a: string, b: string): number {
-  const m = a.length;
-  const n = b.length;
-  const dp: number[][] = Array.from({length: m + 1}, () => Array<number>(n + 1).fill(0));
-  for (let i = 0; i <= m; i += 1) dp[i][0] = i;
-  for (let j = 0; j <= n; j += 1) dp[0][j] = j;
-  for (let i = 1; i <= m; i += 1) {
-    for (let j = 1; j <= n; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
-    }
-  }
-  return dp[m][n];
-}
-
-function similarity(a: string, b: string): number {
-  const maxLen = Math.max(a.length, b.length, 1);
-  return 1 - levenshtein(a, b) / maxLen;
-}
-
-function resolveLocality(query: string): {
-  matched: StationMeta | null;
-  displayLocality: string;
-  suggestions: string[];
-} {
-  const q = query.trim().toLowerCase();
-  if (!q || q === 'hyderabad' || q === 'hyd') {
-    return {matched: STATIONS[0], displayLocality: 'Gachibowli', suggestions: []};
-  }
-
-  for (const st of STATIONS) {
-    if (st.name.toLowerCase() === q || st.slug === q) {
-      return {matched: st, displayLocality: st.name, suggestions: []};
-    }
-    for (const alias of st.aliases) {
-      if (alias === q) {
-        const pretty = query.trim().replace(/\b\w/g, (c) => c.toUpperCase());
-        return {matched: st, displayLocality: pretty, suggestions: []};
-      }
-    }
-  }
-
-  const scored: Array<{station: StationMeta; label: string; score: number}> = [];
-  for (const st of STATIONS) {
-    scored.push({station: st, label: st.name, score: similarity(q, st.name.toLowerCase())});
-    for (const alias of st.aliases) {
-      let s = similarity(q, alias);
-      if (alias.includes(q) || q.includes(alias)) s = Math.max(s, 0.82);
-      scored.push({station: st, label: st.name, score: s});
-    }
-  }
-  scored.sort((a, b) => b.score - a.score);
-
-  if (scored[0] && scored[0].score >= 0.62) {
-    return {matched: scored[0].station, displayLocality: scored[0].station.name, suggestions: []};
-  }
-
-  const uniqueSuggestions: string[] = [];
-  for (const item of scored) {
-    if (!uniqueSuggestions.includes(item.label)) {
-      uniqueSuggestions.push(item.label);
-    }
-    if (uniqueSuggestions.length >= 4) break;
-  }
-  return {matched: null, displayLocality: query, suggestions: uniqueSuggestions};
-}
+export {type CpcbCategory, pm25ToCpcbAqi};
 
 interface GeocodeResultItem {
   name: string;
@@ -220,37 +43,6 @@ interface GeocodeResultItem {
 
 const GEOCODE_CACHE = new Map<string, {fetchedAtMs: number; items: GeocodeResultItem[]}>();
 const REVERSE_CACHE = new Map<string, {fetchedAtMs: number; label: string}>();
-
-function parseCoordinateQuery(query: string): {lat: number; lon: number; label?: string} | null {
-  const trimmed = query.trim();
-  // Match "gps:17.4401,78.3489" or "gps:17.4401,78.3489|My Place" or "17.4401, 78.3489"
-  const gpsMatch = trimmed.match(
-    /^(?:gps:)?\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)(?:\s*\|\s*(.+))?$/i,
-  );
-  if (!gpsMatch) return null;
-  const lat = Number(gpsMatch[1]);
-  const lon = Number(gpsMatch[2]);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-    return null;
-  }
-  return {
-    lat: Number(lat.toFixed(4)),
-    lon: Number(lon.toFixed(4)),
-    label: gpsMatch[3]?.trim() || undefined,
-  };
-}
-
-function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
 
 async function reverseGeocodeCoords(lat: number, lon: number): Promise<string> {
   const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
@@ -665,30 +457,6 @@ function degToCardinal(deg: number): string {
   return dirs[idx];
 }
 
-function formatIstShort(iso: string): string {
-  try {
-    return new Intl.DateTimeFormat('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      weekday: 'short',
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12: true,
-    }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
-}
-
-function istHourOf(iso: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kolkata',
-    hour: 'numeric',
-    hour12: false,
-  }).formatToParts(new Date(iso));
-  const h = Number(parts.find((p) => p.type === 'hour')?.value ?? '12');
-  return Number.isFinite(h) ? h % 24 : 12;
-}
-
 async function computeCurrentAqi(location: string, lat?: number, lon?: number) {
   const resolved = await resolveLocationAsync(location, lat, lon);
   if (!resolved.matched) {
@@ -839,40 +607,6 @@ async function computeForecast(location: string, hoursRaw = 48) {
       points,
     },
   };
-}
-
-function formatIstDateKey(iso: string): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date(iso));
-  const y = parts.find((p) => p.type === 'year')?.value ?? '2026';
-  const m = parts.find((p) => p.type === 'month')?.value ?? '01';
-  const d = parts.find((p) => p.type === 'day')?.value ?? '01';
-  return `${y}-${m}-${d}`;
-}
-
-function formatIstDayLabel(iso: string): string {
-  try {
-    return new Intl.DateTimeFormat('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-    }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
-}
-
-function isIstWeekend(iso: string): boolean {
-  const wd = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kolkata',
-    weekday: 'short',
-  }).format(new Date(iso));
-  return wd === 'Sat' || wd === 'Sun';
 }
 
 async function computeHistory(location: string, daysRaw = 7) {
@@ -1602,6 +1336,95 @@ function inferProfileFromMessage(message: string): string {
 
 export function createLiveApiRouter(): express.Router {
   const router = express.Router();
+
+  // Mount multimodal & speech Gemini routes first so 12mb JSON payloads (photos/audio) are supported.
+  router.use(
+    '/ai',
+    createGeminiFeaturesRouter({
+      getLiveTelemetry: async (location: string) => {
+        const out = await computeCurrentAqi(location);
+        if ('data' in out && out.data) {
+          return {
+            locality: out.data.locality,
+            aqi: out.data.aqi,
+            category: out.data.category,
+            pm25: out.data.pm25,
+            pm10: out.data.pm10,
+            no2: out.data.no2,
+            o3: out.data.o3,
+            as_of: out.data.as_of,
+          };
+        }
+        return null;
+      },
+      getForecastSummary: async (location: string) => {
+        const [fcOut, btOut] = await Promise.all([
+          computeForecast(location, 48),
+          computeBestTime(location, 'run', true),
+        ]);
+        const points =
+          'data' in fcOut && fcOut.data
+            ? fcOut.data.points.map((p) => ({
+                target_ts: p.target_ts,
+                aqi: p.aqi,
+                pm25_pred: p.pm25_pred,
+                category: p.category,
+                wind_speed_kmh: p.wind_speed_kmh,
+                inversion_risk: p.inversion_risk,
+              }))
+            : [];
+        const windows =
+          'data' in btOut && btOut.data && 'windows' in btOut.data
+            ? btOut.data.windows.map((w) => ({
+                start_ist: w.start_ist,
+                end_ist: w.end_ist,
+                mean_aqi: w.mean_aqi,
+                mean_pm25: w.mean_pm25,
+                category: w.category,
+              }))
+            : [];
+        return {points, windows};
+      },
+      getHistoryContext: async (location: string, days = 7) => {
+        const histOut = await computeHistory(location, days);
+        if ('data' in histOut && histOut.data) {
+          const d = histOut.data;
+          return {
+            locality: d.locality,
+            days: d.days,
+            hourly: d.hourly.map((pt) => ({
+              ts_utc: pt.ts_utc,
+              pm25: pt.pm25,
+              aqi: pt.aqi,
+              category: pt.category,
+              color: pt.color,
+            })),
+            daily: d.daily.map((day) => ({
+              date_ist: day.date_ist,
+              label: day.label,
+              mean_aqi: day.mean_aqi,
+              min_aqi: day.min_aqi,
+              max_aqi: day.max_aqi,
+              mean_pm25: day.mean_pm25,
+              category: day.category,
+            })),
+            diurnal: d.diurnal_comparison.map((row) => ({
+              hour_ist: row.hour_ist,
+              label: row.label,
+              weekday_aqi: row.weekday_aqi,
+              weekend_aqi: row.weekend_aqi,
+            })),
+            mean_aqi: d.summary.mean_aqi,
+            min_aqi: d.summary.min_aqi,
+            max_aqi: d.summary.max_aqi,
+            sample_count: d.hourly.length,
+          };
+        }
+        return null;
+      },
+    }),
+  );
+
   router.use(express.json());
 
   router.get('/health', (_req: Request, res: Response) => {
@@ -2089,20 +1912,26 @@ export function createLiveApiRouter(): express.Router {
     });
   });
 
+  const chatRateLimiter = createRateLimiter({windowMs: 60_000, maxRequests: 30});
+
   router.get('/plots/:filename', (req: Request, res: Response) => {
-    const safeName = path.basename(String(req.params.filename || ''));
-    const plotPath = path.resolve(process.cwd(), 'airsense', 'backend', 'artifacts', 'plots', safeName);
-    if (!fs.existsSync(plotPath)) {
+    const plotsDir = path.resolve(process.cwd(), 'airsense', 'backend', 'artifacts', 'plots');
+    const plotPath = safeResolveContainedPath(
+      plotsDir,
+      String(req.params.filename || ''),
+      /^[a-zA-Z0-9._-]+\.png$/,
+    );
+    if (!plotPath || !fs.existsSync(plotPath)) {
       res.status(404).json({detail: 'Plot not found.'});
       return;
     }
     res.sendFile(plotPath);
   });
 
-  router.post('/chat', async (req: Request, res: Response) => {
+  router.post('/chat', chatRateLimiter, async (req: Request, res: Response) => {
     const body = (req.body || {}) as {message?: string; session_id?: string};
-    const message = String(body.message || '').trim();
-    const sessionId = String(body.session_id || 'default');
+    const message = sanitizeTextInput(body.message || '', 2000, {allowNewlines: true});
+    const sessionId = sanitizeTextInput(body.session_id || 'default', 64) || 'default';
 
     if (!message) {
       res.status(422).json({detail: 'Message cannot be empty.'});
@@ -2119,7 +1948,7 @@ export function createLiveApiRouter(): express.Router {
 
     try {
       if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
-        const ai = new GoogleGenAI({apiKey});
+        const ai = createGeminiClient();
         const history = SESSION_MEMORY.get(sessionId) ?? [];
         const contents: Array<Record<string, unknown>> = [
           ...history.slice(-10).map((turn) => ({
@@ -2130,7 +1959,7 @@ export function createLiveApiRouter(): express.Router {
         ];
 
         const systemInstruction =
-          'You are AirSense, a Hyderabad urban air quality assistant. ' +
+          'You are AirSense, a global and Hyderabad urban air quality assistant. ' +
           'NEVER invent or estimate any AQI, PM2.5, pollutant, or time-window number from memory. ' +
           'ALWAYS call the provided tools (`get_aqi`, `get_forecast`, `best_time_window`, `get_health_advice`) first. ' +
           'Report times in IST and cite CPCB AQI categories clearly and concisely.';
@@ -2138,11 +1967,10 @@ export function createLiveApiRouter(): express.Router {
         let finalReply = '';
         for (let step = 0; step < 5; step += 1) {
           const response = await ai.models.generateContent({
-            model: 'gemini-2.5-flash',
+            model: 'gemini-4-hydrogen',
             contents: contents as never,
             config: {
               systemInstruction,
-              temperature: 0.2,
               tools: [{functionDeclarations: TOOL_DECLARATIONS}],
             },
           });
@@ -2153,10 +1981,15 @@ export function createLiveApiRouter(): express.Router {
             break;
           }
 
-          contents.push({
-            role: 'model',
-            parts: calls.map((c) => ({functionCall: {name: c.name, args: c.args}})),
-          });
+          const modelContent = response.candidates?.[0]?.content;
+          if (modelContent) {
+            contents.push(modelContent as unknown as Record<string, unknown>);
+          } else {
+            contents.push({
+              role: 'model',
+              parts: calls.map((c) => ({functionCall: {id: c.id, name: c.name, args: c.args}})),
+            });
+          }
 
           const responseParts: Array<Record<string, unknown>> = [];
           for (const call of calls) {
@@ -2177,6 +2010,7 @@ export function createLiveApiRouter(): express.Router {
             });
             responseParts.push({
               functionResponse: {
+                ...(call.id ? {id: call.id} : {}),
                 name: toolName,
                 response: executed.result,
               },

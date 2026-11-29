@@ -11,6 +11,7 @@ import {
   Moon,
   RefreshCw,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Users,
 } from 'lucide-react';
@@ -25,7 +26,15 @@ import {
 } from '../styles/tokens';
 import {LocationSearchControl} from './LocationSearchControl';
 
-export type NavTab = 'dashboard' | 'report' | 'household' | 'map' | 'insights' | 'chat' | 'alerts';
+export type NavTab =
+  | 'dashboard'
+  | 'report'
+  | 'ai'
+  | 'household'
+  | 'map'
+  | 'insights'
+  | 'chat'
+  | 'alerts';
 
 const NAV_ITEMS: ReadonlyArray<{
   id: NavTab;
@@ -35,6 +44,7 @@ const NAV_ITEMS: ReadonlyArray<{
 }> = [
   {id: 'dashboard', label: 'Dashboard', shortLabel: 'Home', icon: LayoutDashboard},
   {id: 'report', label: 'Live Report', shortLabel: 'Report', icon: Activity},
+  {id: 'ai', label: 'AI Studio', shortLabel: 'AI', icon: Sparkles},
   {id: 'household', label: 'Household & Indoor', shortLabel: 'Family', icon: Users},
   {id: 'map', label: 'Dispersion Map', shortLabel: 'Map', icon: MapPin},
   {id: 'insights', label: 'Simulator & Models', shortLabel: 'Simulate', icon: BarChart3},
@@ -102,6 +112,19 @@ export function Layout({
 
   return (
     <div className="min-h-screen flex bg-[#FAF9F6] dark:bg-[#0C0C0B] text-stone-950 dark:text-stone-100">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-sm focus:bg-[#1E3A8A] focus:text-white focus:text-xs focus:font-semibold focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#1E3A8A]"
+      >
+        Skip to main content
+      </a>
+      <div className="sr-only" role="status" aria-live="polite">
+        {gpsBusy
+          ? 'Locating your current GPS position.'
+          : geoError
+            ? `GPS notice: ${geoError}`
+            : ''}
+      </div>
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-stone-200 dark:border-neutral-800 bg-white dark:bg-[#141413]">
         <div className="px-5 py-4 border-b border-stone-200 dark:border-neutral-800">
           <button
@@ -126,6 +149,7 @@ export function Layout({
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => onSelectTab(item.id)}
                 className={`relative w-full flex items-center gap-3 px-3 py-2.5 rounded-sm text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-900 dark:focus-visible:ring-blue-400 ${
                   active
@@ -311,7 +335,11 @@ export function Layout({
           </div>
         </header>
 
-        <main className="flex-1 max-w-[1200px] w-full mx-auto px-4 md:px-6 py-6 pb-20 md:pb-8">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 max-w-[1200px] w-full mx-auto px-4 md:px-6 py-6 pb-20 md:pb-8 focus:outline-none"
+        >
           {children}
         </main>
       </div>
@@ -327,8 +355,9 @@ export function Layout({
             <button
               key={item.id}
               type="button"
+              aria-current={active ? 'page' : undefined}
               onClick={() => onSelectTab(item.id)}
-              className={`min-w-[58px] flex-1 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium whitespace-nowrap ${
+              className={`min-w-[58px] flex-1 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-900 dark:focus-visible:ring-blue-400 ${
                 active
                   ? 'text-[#1E3A8A] dark:text-blue-400'
                   : 'text-stone-600 dark:text-stone-400'

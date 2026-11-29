@@ -3,6 +3,7 @@ import {useState} from 'react';
 import {Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis} from 'recharts';
 import {API_BASE, apiClient} from '../api/client';
 import {EpisodeSimulator} from '../components/EpisodeSimulator';
+import {GeminiPredictiveForecast} from '../components/GeminiPredictiveForecast';
 import {formatIstDateTime} from '../lib/aqi';
 
 const PLOT_LABELS: Record<string, string> = {
@@ -34,7 +35,7 @@ export function InsightsPage({locality}: InsightsPageProps) {
     <div className="space-y-6">
       <div>
         <h1 className="font-display text-2xl font-medium tracking-tight text-stone-950 dark:text-stone-100">
-          Episode Simulator &amp; Model Benchmarks
+          Predictive Forecast, Simulator &amp; Model Benchmarks
         </h1>
         {metrics ? (
           <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
@@ -43,10 +44,13 @@ export function InsightsPage({locality}: InsightsPageProps) {
           </p>
         ) : (
           <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
-            Simulate high-emission Hyderabad episodes and inspect horizon-level forecast accuracy
+            Analyze historic patterns with Gemini 24-hour forecasting, simulate episodes, and inspect
+            horizon accuracy
           </p>
         )}
       </div>
+
+      <GeminiPredictiveForecast locality={locality} />
 
       <EpisodeSimulator locality={locality} />
 

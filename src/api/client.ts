@@ -370,6 +370,176 @@ export interface InsightsResponse {
   as_of: string;
 }
 
+export interface AiTelemetrySnippet {
+  locality: string;
+  aqi: number;
+  category: string;
+  pm25: number;
+  pm10: number | null;
+  no2: number | null;
+  o3: number | null;
+  as_of: string;
+}
+
+export interface AiVisionAnalysis {
+  scene_type: string;
+  visual_haze_level: string;
+  estimated_visibility_km: number;
+  confidence: 'High' | 'Medium' | 'Low' | string;
+  detected_cues: string[];
+  telemetry_comparison: string;
+  summary: string;
+  recommended_actions: string[];
+}
+
+export interface AiVisionResponse {
+  analysis: AiVisionAnalysis;
+  telemetry: AiTelemetrySnippet | null;
+  location: string;
+  model: string;
+  as_of: string;
+}
+
+export interface AiNewsSource {
+  title: string;
+  uri: string;
+}
+
+export type AiNewsFocus = 'general' | 'advisories' | 'smoke_fire' | 'traffic_dust';
+
+export interface AiNewsRadarResponse {
+  location: string;
+  focus: AiNewsFocus;
+  report_markdown: string;
+  sources: AiNewsSource[];
+  telemetry: AiTelemetrySnippet | null;
+  model: string;
+  as_of: string;
+}
+
+export interface AiDailyBriefing {
+  headline: string;
+  risk_verdict: string;
+  executive_summary: string;
+  time_blocks: Array<{
+    period: string;
+    outlook: string;
+    guidance: string;
+  }>;
+  indoor_and_gear: string[];
+  audio_script: string;
+}
+
+export interface AiDailyBriefingResponse {
+  briefing: AiDailyBriefing;
+  telemetry: AiTelemetrySnippet | null;
+  top_window: {
+    start_ist: string;
+    end_ist: string;
+    mean_aqi: number;
+    mean_pm25: number;
+    category: string;
+  } | null;
+  location: string;
+  profile: string;
+  model: string;
+  as_of: string;
+}
+
+export type GeminiTtsVoice = 'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir';
+
+export interface AiAudioResponse {
+  audioBase64: string;
+  mimeType: string;
+  voice: GeminiTtsVoice;
+  model: string;
+  as_of: string;
+}
+
+export interface AiTranscribeResponse {
+  transcript: string;
+  model: string;
+  as_of: string;
+}
+
+export interface PredictiveObservedPoint {
+  ts_utc: string;
+  label_ist: string;
+  aqi: number;
+  pm25: number;
+  diurnal_baseline_aqi: number | null;
+  category: string;
+  color: string;
+}
+
+export interface PredictiveForecastPoint {
+  hour_offset: number;
+  target_ts: string;
+  label_ist: string;
+  predicted_aqi: number;
+  lower_aqi: number;
+  upper_aqi: number;
+  predicted_pm25: number;
+  lower_pm25: number;
+  upper_pm25: number;
+  diurnal_baseline_aqi: number | null;
+  wind_speed_kmh: number | null;
+  inversion_risk: string;
+  regime: string;
+  category: string;
+  color: string;
+}
+
+export interface PredictiveDriver {
+  factor: string;
+  impact: string;
+  detail: string;
+}
+
+export interface PredictiveAnalysis {
+  headline: string;
+  trend_direction: string;
+  confidence_level: string;
+  pattern_analysis: string;
+  peak_window: {
+    hour_label: string;
+    expected_aqi: number;
+    reason: string;
+  };
+  cleanest_window: {
+    hour_label: string;
+    expected_aqi: number;
+    reason: string;
+  };
+  key_drivers: PredictiveDriver[];
+}
+
+export interface AiPredictiveForecastResponse {
+  location: string;
+  history_days: number;
+  model: string;
+  as_of: string;
+  telemetry: AiTelemetrySnippet | null;
+  history_summary: {
+    mean_aqi: number | null;
+    min_aqi: number | null;
+    max_aqi: number | null;
+    sample_count: number;
+    daily: Array<{
+      date_ist: string;
+      label: string;
+      mean_aqi: number;
+      min_aqi: number;
+      max_aqi: number;
+      mean_pm25: number;
+      category: string;
+    }>;
+  };
+  observed_24h: PredictiveObservedPoint[];
+  forecast_24h: PredictiveForecastPoint[];
+  analysis: PredictiveAnalysis;
+}
+
 export interface StaleDataNotice {
   url: string;
   reason: string;
@@ -662,6 +832,71 @@ export const apiClient = {
 
   getInsights: async (): Promise<InsightsResponse> => {
     const {data} = await apiHttp.get<InsightsResponse>('/insights');
+    return data;
+  },
+
+  analyzeAirPhoto: async (payload: {
+    imageBase64: string;
+    mimeType: string;
+    location: string;
+    notes?: string;
+  }): Promise<AiVisionResponse> => {
+    const {data} = await apiHttp.post<AiVisionResponse>('/ai/vision-analyze', payload, {
+      timeout: 45_000,
+    });
+    return data;
+  },
+
+  getAirNewsRadar: async (payload: {
+    location: string;
+    focus: AiNewsFocus;
+  }): Promise<AiNewsRadarResponse> => {
+    const {data} = await apiHttp.post<AiNewsRadarResponse>('/ai/news-radar', payload, {
+      timeout: 45_000,
+    });
+    return data;
+  },
+
+  getDailyBriefing: async (payload: {
+    location: string;
+    profile: HealthProfileId;
+    activity: ActivityId;
+  }): Promise<AiDailyBriefingResponse> => {
+    const {data} = await apiHttp.post<AiDailyBriefingResponse>('/ai/daily-briefing', payload, {
+      timeout: 45_000,
+    });
+    return data;
+  },
+
+  generateBriefingAudio: async (payload: {
+    script: string;
+    voice: GeminiTtsVoice;
+  }): Promise<AiAudioResponse> => {
+    const {data} = await apiHttp.post<AiAudioResponse>('/ai/briefing-audio', payload, {
+      timeout: 45_000,
+    });
+    return data;
+  },
+
+  transcribeAudio: async (payload: {
+    audioBase64: string;
+    mimeType: string;
+  }): Promise<AiTranscribeResponse> => {
+    const {data} = await apiHttp.post<AiTranscribeResponse>('/ai/transcribe', payload, {
+      timeout: 30_000,
+    });
+    return data;
+  },
+
+  getPredictiveForecast: async (payload: {
+    location: string;
+    historyDays?: number;
+  }): Promise<AiPredictiveForecastResponse> => {
+    const {data} = await apiHttp.post<AiPredictiveForecastResponse>(
+      '/ai/predictive-forecast',
+      payload,
+      {timeout: 45_000},
+    );
     return data;
   },
 };

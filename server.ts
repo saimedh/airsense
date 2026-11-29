@@ -5,6 +5,7 @@ import path from 'node:path';
 import {Readable} from 'node:stream';
 import express, {type NextFunction, type Request, type Response} from 'express';
 import {createLiveApiRouter} from './src/server/liveApi.ts';
+import {applySecurityHeaders} from './src/server/security.ts';
 
 function resolveServerPort(): number {
   const portFlagIdx = process.argv.indexOf('--port');
@@ -159,6 +160,8 @@ async function startServer(): Promise<void> {
   void maybeStartPythonBackend();
 
   const app = express();
+  app.disable('x-powered-by');
+  app.use(applySecurityHeaders);
   const liveApiRouter = createLiveApiRouter();
 
   // Prefer Python FastAPI when running on FASTAPI_PORT; seamlessly fall back to live Express API.
